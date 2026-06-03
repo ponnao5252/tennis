@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>Tennis Game</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #1a1a2e;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    font-family: 'Courier New', monospace;
+    color: #fff;
+  }
+  h1 { font-size: 24px; letter-spacing: 8px; margin-bottom: 16px; color: #e0c060; }
+  canvas { border: 2px solid #444; background: #0d1b2a; }
+  #info {
+    margin-top: 12px;
+    font-size: 13px;
+    color: #888;
+    text-align: center;
+    line-height: 1.8;
+  }
+</style>
+</head>
+<body>
+<h1>TENNIS</h1>
+<canvas id="c" width="800" height="500"></canvas>
+<div id="info">
+  W / S &nbsp;|&nbsp; Up / Down &nbsp;&mdash;&nbsp; 2プレイヤー対戦<br>
+  スペース &mdash; スタート / リセット
+</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+const W = canvas.width;
+const H = canvas.height;
+const PAD_W = 14;
+const PAD_H = 90;
+const BALL_R = 9;
+const PAD_SPEED = 6;
+const WINNING_SCORE = 7;
+
+let state = 'waiting'; // waiting | playing | scored | won
+
+const game = {
+  left:  { y: H/2 - PAD_H/2, score: 0, up: false, down: false, isAI: false },
+  right: { y: H/2 - PAD_H/2, score: 0, up: false, down: false, isAI: true  },
+  ball:  { x: W/2, y: H/2, vx: 0, vy: 0 },
+  winner: null,
+};
+
+function launchBall(toRight = true) {
+  const angle = (Math.random() * 40 - 20) * Math.PI / 180;
+  const speed = 5.5;
+  game.ball.x = W / 2;
+  game.ball.y = H / 2;
+  game.ball.vx = speed * (toRight ? 1 : -1) * Math.cos(angle);
+  game.ball.vy = speed * Math.sin(angle);
+}
+
+function resetGame() {
+  game.left.score = 0;
+  game.right.score = 0;
+  game.left.y = H/2 - PAD_H/2;
+  game.right.y = H/2 - PAD_H/2;
+  game.winner = null;
+  state = 'waiting';
+}
+
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+function updateAI(pad, ball) {
+  const center = pad.y + PAD_H / 2;
+  const diff = ball.y - center;
+  const speed = 4.2;
+  if (Math.abs(diff) > 6) pad.y += Math.sign(diff) * Math.min(speed, Math.abs(diff));
+  pad.y = clamp(pad.y, 0, H - PAD_H);
+}
+
+function update() {
+  if (state !== 'playing') return;
+
+  const { left, right, ball } = game;
+
+  // Move paddles
+  if (!left.isAI) {
+    if (left.up)   left.y  -= PAD_SPEED;
+    if (left.down) left.y  += PAD_SPEED;
+    left.y = clamp(left.y, 0, H - PAD_H);
+  } else {
+    updateAI(left, ball);
+  }
+
+  if (!right.isAI) {
+    if (right.up)   right.y -= PAD_SPEED;
+    if (right.down) right.y += PAD_SPEED;
+    right.y = clamp(right.y, 0, H - PAD_H);
+  } else {
+    updateAI(right, ball);
+  }
+
+  // Move ball
+  ball.x += ball.vx;
+  ball.y += ball.vy;
+
+  // Top / bottom wall bounce
+  if (ball.y - BALL_R <= 0) {
+    ball.y = BALL_R;
+    ball.vy = Math.abs(ball.vy);
+  }
+  if (ball.y + BALL_R >= H) {
+    ball.y = H - BALL_R;
+    ball.vy = -Math.abs(ball.vy);
+  }
+
+  // Left paddle collision
+  const lx = PAD_W + 10;
+  if (ball.vx < 0 && ball.x - BALL_R <= lx + PAD_W && ball.x + BALL_R >= lx) {
+    if (ball.y >= left.y - BALL_R && ball.y <= left.y + PAD_H + BALL_R) {
+      ball.x = lx + PAD_W + BALL_R;
+      const hitPos = (ball.y - (left.y + PAD_H / 2)) / (PAD_H / 2);
+      const angle = hitPos * 60 * Math.PI / 180;
+      const speed = Math.min(Math.hypot(ball.vx, ball.vy) * 1.04, 14);
+      ball.vx =  speed * Math.cos(angle);
+      ball.vy =  speed * Math.sin(angle);
+    }
+  }
+
+  // Right paddle collision
+  const rx = W - PAD_W - 10;
+  if (ball.vx > 0 && ball.x + BALL_R >= rx && ball.x - BALL_R <= rx + PAD_W) {
+    if (ball.y >= right.y - BALL_R && ball.y <= right.y + PAD_H + BALL_R) {
+      ball.x = rx - BALL_R;
+      const hitPos = (ball.y - (right.y + PAD_H / 2)) / (PAD_H / 2);
+      const angle = hitPos * 60 * Math.PI / 180;
+      const speed = Math.min(Math.hypot(ball.vx, ball.vy) * 1.04, 14);
+      ball.vx = -speed * Math.cos(angle);
+      ball.vy =  speed * Math.sin(angle);
+    }
+  }
+
+  // Score
+  if (ball.x < 0) {
+    right.score++;
+    handleScore(false);
+  } else if (ball.x > W) {
+    left.score++;
+    handleScore(true);
+  }
+}
+
+function handleScore(toRight) {
+  if (game.left.score >= WINNING_SCORE) {
+    game.winner = 'left';
+    state = 'won';
+  } else if (game.right.score >= WINNING_SCORE) {
+    game.winner = 'right';
+    state = 'won';
+  } else {
+    state = 'scored';
+    setTimeout(() => {
+      launchBall(toRight);
+      state = 'playing';
+    }, 900);
+  }
+}
+
+function drawRect(x, y, w, h, color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, w, h);
+}
+
+function drawCircle(x, y, r, color) {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
+function drawNet() {
+  ctx.setLineDash([12, 10]);
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+  ctx.beginPath();
+  ctx.moveTo(W / 2, 0);
+  ctx.lineTo(W / 2, H);
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function drawScore() {
+  ctx.font = 'bold 52px Courier New';
+  ctx.fillStyle = 'rgba(255,255,255,0.6)';
+  ctx.textAlign = 'center';
+  ctx.fillText(game.left.score, W / 2 - 80, 70);
+  ctx.fillText(game.right.score, W / 2 + 80, 70);
+}
+
+function drawPaddle(pad, x) {
+  const gradient = ctx.createLinearGradient(x, pad.y, x + PAD_W, pad.y);
+  gradient.addColorStop(0, '#60b0ff');
+  gradient.addColorStop(1, '#3060cc');
+  ctx.fillStyle = gradient;
+  ctx.beginPath();
+  ctx.roundRect(x, pad.y, PAD_W, PAD_H, 4);
+  ctx.fill();
+}
+
+function drawBall() {
+  const { x, y } = game.ball;
+  // Shadow
+  ctx.beginPath();
+  ctx.arc(x + 3, y + 3, BALL_R, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.fill();
+  // Ball
+  const g = ctx.createRadialGradient(x - 2, y - 2, 2, x, y, BALL_R);
+  g.addColorStop(0, '#fffde0');
+  g.addColorStop(0.5, '#d4e840');
+  g.addColorStop(1, '#8aaa00');
+  ctx.beginPath();
+  ctx.arc(x, y, BALL_R, 0, Math.PI * 2);
+  ctx.fillStyle = g;
+  ctx.fill();
+}
+
+function drawOverlay(text, sub) {
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 36px Courier New';
+  ctx.fillStyle = '#e0c060';
+  ctx.fillText(text, W / 2, H / 2 - 12);
+  if (sub) {
+    ctx.font = '16px Courier New';
+    ctx.fillStyle = '#aaa';
+    ctx.fillText(sub, W / 2, H / 2 + 22);
+  }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+
+  // Court lines
+  ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([]);
+  ctx.strokeRect(10, 10, W - 20, H - 20);
+
+  drawNet();
+  drawScore();
+
+  drawPaddle(game.left,  PAD_W + 10);
+  drawPaddle(game.right, W - PAD_W * 2 - 10);
+
+  if (state === 'playing' || state === 'scored') {
+    drawBall();
+  }
+
+  if (state === 'waiting') {
+    drawOverlay('TENNIS', 'スペース でスタート');
+  } else if (state === 'won') {
+    const name = game.winner === 'left' ? 'PLAYER 1' : 'PLAYER 2 (CPU)';
+    drawOverlay(`${name} WIN!`, 'スペース でリセット');
+  }
+
+  // Labels
+  ctx.font = '11px Courier New';
+  ctx.fillStyle = '#555';
+  ctx.textAlign = 'left';
+  ctx.fillText('P1  W/S', 18, H - 10);
+  ctx.textAlign = 'right';
+  ctx.fillText('P2  CPU', W - 18, H - 10);
+}
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space') {
+    if (state === 'waiting' || state === 'won') {
+      resetGame();
+      launchBall(Math.random() > 0.5);
+      state = 'playing';
+    }
+    return;
+  }
+  if (e.code === 'KeyW')     game.left.up    = true;
+  if (e.code === 'KeyS')     game.left.down  = true;
+  if (e.code === 'ArrowUp')  game.right.up   = true;
+  if (e.code === 'ArrowDown')game.right.down = true;
+  if (['ArrowUp','ArrowDown'].includes(e.code)) e.preventDefault();
+});
+
+document.addEventListener('keyup', e => {
+  if (e.code === 'KeyW')     game.left.up    = false;
+  if (e.code === 'KeyS')     game.left.down  = false;
+  if (e.code === 'ArrowUp')  game.right.up   = false;
+  if (e.code === 'ArrowDown')game.right.down = false;
+});
+
+loop();
+</script>
+</body>
+</html>
